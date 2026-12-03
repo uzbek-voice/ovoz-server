@@ -27,8 +27,8 @@ docker run -d --name ovoz -p 8080:8080 -p 50051:50051 --tmpfs /tmp nbkabdulaxado
 
 | Teg | Nima | Yuklanadi / diskda |
 |---|---|---|
-| `latest`, `0.1.0` | CPU va GPU (NVIDIA, CUDA 13) — `DEVICE` bilan tanlanadi | 3.6 GB / 9.7 GB |
-| `cpu`, `0.1.0-cpu` | Faqat CPU | 2.1 GB / 5.8 GB |
+| `latest`, `0.1.1` | CPU va GPU (NVIDIA, CUDA 13) — `DEVICE` bilan tanlanadi | 3.6 GB / 9.7 GB |
+| `cpu`, `0.1.1-cpu` | Faqat CPU | 2.1 GB / 5.8 GB |
 
 O'zingiz yig'moqchi bo'lsangiz (model Hugging Face'dan yuklanadi va ONNX'ga o'giriladi, build uchun ~10 GB RAM kerak):
 
@@ -50,6 +50,10 @@ curl -F file=@ovoz.ogg localhost:8080/v1/audio/transcriptions
 cp .env.example .env    # BOT_TOKEN ni yozing
 docker run -d --name ovoz --env-file .env -p 8080:8080 -p 50051:50051 --tmpfs /tmp nbkabdulaxadov/uzbek-voice
 ```
+
+Telegram ochilmasa, bot qayta urinib turadi (logda `Telegram'ga ulanib bo'lmadi`), HTTP va gRPC esa ishlayveradi.
+Host'da Telegram ochilib, konteynerda ochilmasa, sabab odatda DNS: konteyner lokal tarmoqning DNS serveriga
+yeta olmaydi. Bunda `--dns 8.8.8.8` (yoki boshqa ochiq DNS) qo'shing.
 
 **GPU:** image bitta, qurilma sozlamada tanlanadi: `DEVICE=auto` (standart: GPU bo'lsa GPU, aks holda CPU),
 `cpu`, `cuda`, `cuda:1`. GPU uchun hostda NVIDIA drayveri va

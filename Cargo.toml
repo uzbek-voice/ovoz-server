@@ -1,6 +1,6 @@
 [package]
 name = "ovoz-server"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 description = "O'zbek tilida nutqni matnga o'girish serveri: HTTP API, WebSocket realtime, gRPC, Telegram bot va CLI"

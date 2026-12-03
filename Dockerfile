@@ -55,7 +55,7 @@ RUN cargo build --release --locked && strip target/release/ovoz
 # 4) Yakuniy image
 FROM debian:trixie-slim
 ARG GPU
-ARG VERSION=0.1.0
+ARG VERSION=0.1.1
 ARG GIGAAM_REVISION
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
