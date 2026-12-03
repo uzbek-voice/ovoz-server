@@ -25,10 +25,10 @@ Tayyor image [Docker Hub](https://hub.docker.com/r/nbkabdulaxadov/uzbek-voice) d
 docker run -d --name ovoz -p 8080:8080 -p 50051:50051 --tmpfs /tmp nbkabdulaxadov/uzbek-voice
 ```
 
-| Teg | Nima |
-|---|---|
-| `latest`, `0.1.0` | CPU va GPU (NVIDIA, CUDA 13) — `DEVICE` bilan tanlanadi |
-| `cpu`, `0.1.0-cpu` | Faqat CPU, kichikroq |
+| Teg | Nima | Yuklanadi / diskda |
+|---|---|---|
+| `latest`, `0.1.0` | CPU va GPU (NVIDIA, CUDA 13) — `DEVICE` bilan tanlanadi | 3.6 GB / 9.7 GB |
+| `cpu`, `0.1.0-cpu` | Faqat CPU | 2.1 GB / 5.8 GB |
 
 O'zingiz yig'moqchi bo'lsangiz (model Hugging Face'dan yuklanadi va ONNX'ga o'giriladi, build uchun ~10 GB RAM kerak):
 
