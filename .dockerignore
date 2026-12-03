@@ -1,0 +1,12 @@
+target/
+models/
+.git/
+.env
+*.ogg
+*.oga
+*.opus
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.jsonl

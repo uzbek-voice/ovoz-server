@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package ovoz.v1;
+
+// O'zbek tilida nutqni matnga o'girish.
+service Speech {
+  // Butun audio (istalgan format: ogg, opus, mp3, wav, m4a, ...) -> matn.
+  rpc Recognize(RecognizeRequest) returns (RecognizeResponse);
+
+  // Realtime: birinchi xabar — streaming_config, keyingilari — audio (PCM, 16 kHz mono).
+  // Yangi matn paydo bo'lganda javob keladi (delta, qoralama); oqim yopilganda is_final=true bilan
+  // yakuniy matn.
+  rpc StreamingRecognize(stream StreamingRecognizeRequest) returns (stream StreamingRecognizeResponse);
+}
+
+message RecognitionConfig {
+  // "auto" (standart), "uz", "ru", ... yoki aralash "uz-ru"
+  string language = 1;
+  // "e2e" — tinish belgilari va raqamlar bilan (standart), "raw" — xom matn
+  string head = 2;
+}
+
+message RecognizeRequest {
+  bytes audio = 1;
+  RecognitionConfig config = 2;
+}
+
+message Segment {
+  double start = 1;
+  double end = 2;
+  string text = 3;
+}
+
+message RecognizeResponse {
+  string text = 1;
+  double duration = 2;
+  repeated Segment segments = 3;
+}
+
+enum AudioEncoding {
+  // PCM_S16LE deb olinadi
+  AUDIO_ENCODING_UNSPECIFIED = 0;
+  AUDIO_ENCODING_PCM_S16LE = 1;
+  AUDIO_ENCODING_PCM_F32LE = 2;
+}
+
+message StreamingConfig {
+  RecognitionConfig config = 1;
+  AudioEncoding encoding = 2;
+  // Kelajak konteksti: 160, 320 yoki 640 ms (0 — server sozlamasi). Kichigi tezroq, kattasi aniqroq.
+  uint32 context_ms = 3;
+  // Standart holatda oqim oxirida audio butun-fayl rejimida qayta o'qiladi (aniqroq yakuniy matn,
+  // audio faqat xotirada). true — o'chirish.
+  bool disable_final_pass = 4;
+}
+
+message StreamingRecognizeRequest {
+  oneof request {
+    StreamingConfig streaming_config = 1;
+    bytes audio = 2;
+  }
+}
+
+message StreamingRecognizeResponse {
+  // Shu javobda qo'shilgan yangi matn
+  string delta = 1;
+  // Hozirgacha chiqqan to'liq matn
+  string text = 2;
+  bool is_final = 3;
+  // Hozirgacha qabul qilingan audio (soniya)
+  double duration = 4;
+  // is_final=true da: text butun-fayl rejimida qayta o'qilgan (delta'lar yig'indisidan farq qilishi mumkin)
+  bool final_pass = 5;
+}

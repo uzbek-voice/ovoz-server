@@ -1,0 +1,18 @@
+/target/
+/models/
+*.onnx
+*.onnx.data
+.env
+.DS_Store
+.idea/
+.vscode/
+__pycache__/
+# Audio va manifestlar git'ga qo'shilmaydi
+*.ogg
+*.oga
+*.opus
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.jsonl
