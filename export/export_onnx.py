@@ -176,6 +176,10 @@ def main() -> int:
         write_meta(args.out, args.revision)
     if "prune" in steps:
         prune(args.out)
+    # onnx og'irliklar faylini 0600 bilan yozadi: server boshqa foydalanuvchidan ishlasa o'qiy olmaydi
+    for path in args.out.iterdir():
+        if path.is_file():
+            path.chmod(0o644)
     print(f"tayyor: {args.out}")
     return 0
 
