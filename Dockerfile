@@ -26,7 +26,8 @@ RUN python /export_onnx.py --out /models --revision "${GIGAAM_REVISION}" && rm -
 FROM python:3.12-slim AS ort
 ARG GPU
 ARG ORT_VERSION
-ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+# CUDA paketlari katta (~1.5 GB): sekin yoki uzilib turadigan tarmoqda ham yiqilmasin
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=10
 RUN set -eux; \
     if [ "$GPU" = "1" ]; then \
         pip install --target /pkgs "onnxruntime-gpu[cuda,cudnn]==${ORT_VERSION}"; \
