@@ -4,11 +4,12 @@
 //! Loglarga faqat audio uzunligi va ishlov vaqti yoziladi: matn, foydalanuvchi ID'si yo'q.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use teloxide::net::Download as _;
 use teloxide::prelude::*;
-use teloxide::types::{ChatAction, FileMeta, ParseMode, ReplyParameters};
+use teloxide::types::{ChatAction, FileMeta, Me, ParseMode, ReplyParameters};
+use teloxide::{ApiError, RequestError};
 
 use crate::service::{Service, ServiceError};
 
@@ -58,9 +59,13 @@ struct BotState {
     max_seconds: u32,
 }
 
+/// Birinchi qayta urinishgacha kutish; har safar ikki barobar, eng ko'pi [`RETRY_MAX`]
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_MAX: Duration = Duration::from_secs(300);
+
 pub async fn run(token: String, max_seconds: u32, svc: Arc<Service>) -> anyhow::Result<()> {
     let bot = Bot::new(token);
-    let me = bot.get_me().await?;
+    let me = connect(&bot).await?;
     tracing::info!("Telegram bot: @{}", me.username());
     let state = Arc::new(BotState { svc, max_seconds });
     let handler = Update::filter_message().endpoint(on_message);
@@ -71,6 +76,25 @@ pub async fn run(token: String, max_seconds: u32, svc: Arc<Service>) -> anyhow::
         .dispatch()
         .await;
     Ok(())
+}
+
+/// Telegram'ga ulanadi. Tarmoq xatosida (Telegram yoki DNS vaqtincha ochilmasa) to'xtamasdan qayta
+/// urinadi, shuning uchun HTTP va gRPC bu vaqtda ishlashda davom etadi. Faqat token noto'g'ri bo'lsa
+/// xato qaytaradi: bu sozlama xatosi, qayta urinish yordam bermaydi.
+async fn connect(bot: &Bot) -> anyhow::Result<Me> {
+    let mut delay = RETRY_FIRST;
+    loop {
+        match bot.get_me().await {
+            Ok(me) => return Ok(me),
+            Err(RequestError::Api(ApiError::InvalidToken)) => anyhow::bail!("BOT_TOKEN noto'g'ri"),
+            Err(err) => {
+                // teloxide xato matnida tokenni yashiradi
+                tracing::warn!("Telegram'ga ulanib bo'lmadi, {} s dan keyin qayta urinish: {err}", delay.as_secs());
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(RETRY_MAX);
+            }
+        }
+    }
 }
 
 async fn on_message(bot: Bot, msg: Message, st: Arc<BotState>) -> ResponseResult<()> {
