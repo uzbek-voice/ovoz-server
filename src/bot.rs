@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use teloxide::net::Download as _;
 use teloxide::prelude::*;
-use teloxide::types::{ChatAction, FileMeta, Me, ParseMode, ReplyParameters};
+use teloxide::types::{ChatAction, FileId, FileMeta, Me, ParseMode, ReplyParameters};
 use teloxide::{ApiError, RequestError};
 
 use crate::service::{Service, ServiceError};
@@ -57,17 +57,37 @@ pub fn split_message(text: &str, limit: usize) -> Vec<String> {
 struct BotState {
     svc: Arc<Service>,
     max_seconds: u32,
+    /// Faqat fayl yuklash uchun: kutish vaqti uzunroq ([`file_client`])
+    files: Bot,
 }
 
 /// Birinchi qayta urinishgacha kutish; har safar ikki barobar, eng ko'pi [`RETRY_MAX`]
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_MAX: Duration = Duration::from_secs(300);
 
+/// Bitta yuklash urinishining eng uzun vaqti (20 MB uchun ~170 KB/s yetarli)
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Shuncha vaqt bironta bayt kelmasa, ulanish uzilgan hisoblanadi
+const DOWNLOAD_STALL: Duration = Duration::from_secs(20);
+const DOWNLOAD_ATTEMPTS: u32 = 3;
+
+/// teloxide'ning standart mijozi butun so'rovga 17 s beradi: sekin tarmoqda videoxabar (bir necha MB)
+/// ulgurmaydi. Uzun kutish faqat fayllarga: qolgan so'rovlar (getUpdates) uchun 17 s to'g'ri.
+fn file_client(token: &str) -> anyhow::Result<Bot> {
+    let client = teloxide::net::default_reqwest_settings()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(DOWNLOAD_STALL)
+        .timeout(DOWNLOAD_TIMEOUT)
+        .build()?;
+    Ok(Bot::with_client(token, client))
+}
+
 pub async fn run(token: String, max_seconds: u32, svc: Arc<Service>) -> anyhow::Result<()> {
+    let files = file_client(&token)?;
     let bot = Bot::new(token);
     let me = connect(&bot).await?;
     tracing::info!("Telegram bot: @{}", me.username());
-    let state = Arc::new(BotState { svc, max_seconds });
+    let state = Arc::new(BotState { svc, max_seconds, files });
     let handler = Update::filter_message().endpoint(on_message);
     Dispatcher::builder(bot, handler)
         .dependencies(dptree::deps![state])
@@ -129,7 +149,7 @@ async fn on_message(bot: Bot, msg: Message, st: Arc<BotState>) -> ResponseResult
     }
     bot.send_chat_action(msg.chat.id, ChatAction::Typing).await?;
     let started = Instant::now();
-    match transcribe(&bot, &st, file).await {
+    match transcribe(&st, file).await {
         Ok(text) => {
             tracing::info!("bot: audio {duration} s, ishlov {:.1} s", started.elapsed().as_secs_f64());
             let chunks = split_message(&text, TELEGRAM_LIMIT);
@@ -149,9 +169,10 @@ async fn on_message(bot: Bot, msg: Message, st: Arc<BotState>) -> ResponseResult
                 ServiceError::Busy => "band",
                 _ => "ichki xato",
             };
-            tracing::warn!("bot: STT xatosi ({kind})");
-            if let ServiceError::Internal(err) = &e {
-                tracing::debug!("{err:#}");
+            // sababda matn yoki foydalanuvchi ma'lumoti yo'q, tokenni teloxide yashiradi
+            match &e {
+                ServiceError::Internal(err) => tracing::warn!("bot: xato ({kind}): {err:#}"),
+                _ => tracing::warn!("bot: xato ({kind})"),
             }
             reply(ERROR.to_string()).await?;
         }
@@ -159,21 +180,44 @@ async fn on_message(bot: Bot, msg: Message, st: Arc<BotState>) -> ResponseResult
     Ok(())
 }
 
-async fn transcribe(bot: &Bot, st: &BotState, file: &FileMeta) -> Result<String, ServiceError> {
-    let internal = |e: teloxide::RequestError| ServiceError::Internal(e.into());
-    let info = bot.get_file(file.id.clone()).await.map_err(internal)?;
-    let mut audio: Vec<u8> = Vec::with_capacity(info.meta.size as usize);
-    bot.download_file(&info.path, &mut audio)
-        .await
-        .map_err(|e| ServiceError::Internal(anyhow::anyhow!("yuklab olinmadi: {e}")))?;
+async fn transcribe(st: &BotState, file: &FileMeta) -> Result<String, ServiceError> {
+    let audio = download(&st.files, &file.id).await.map_err(ServiceError::Internal)?;
     let opts = st.svc.options(None, None)?;
     let result = st.svc.transcribe_bytes(&audio, opts, Some(st.max_seconds as f64)).await;
     drop(audio);
     Ok(result?.text)
 }
 
+/// Faylni xotiraga yuklaydi; tarmoq xatosida boshidan qayta urinadi.
+async fn download(bot: &Bot, id: &FileId) -> anyhow::Result<Vec<u8>> {
+    let mut attempt = 1;
+    loop {
+        let err = match try_download(bot, id).await {
+            Ok(audio) => return Ok(audio),
+            // Telegram'ning o'zi rad etdi (masalan, fayl eskirgan): qayta urinish yordam bermaydi
+            Err(err) if matches!(err.downcast_ref(), Some(RequestError::Api(_))) => return Err(err),
+            Err(err) => err.context(format!("Telegram'dan yuklab olinmadi, {attempt}/{DOWNLOAD_ATTEMPTS}-urinish")),
+        };
+        if attempt == DOWNLOAD_ATTEMPTS {
+            return Err(err);
+        }
+        tracing::warn!("bot: {err:#}");
+        tokio::time::sleep(Duration::from_secs(u64::from(attempt))).await;
+        attempt += 1;
+    }
+}
+
+async fn try_download(bot: &Bot, id: &FileId) -> anyhow::Result<Vec<u8>> {
+    let info = bot.get_file(id.clone()).await?;
+    let mut audio = Vec::with_capacity(info.meta.size as usize);
+    bot.download_file(&info.path, &mut audio).await?;
+    Ok(audio)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -186,6 +230,63 @@ mod tests {
         let x = "x".repeat(250);
         assert_eq!(split_message(&x, 100), vec!["x".repeat(100), "x".repeat(100), "x".repeat(50)]);
         assert!(split_message("   ", 100).is_empty());
+    }
+
+    /// Soxta Telegram: getFile'ga javob beradi; faylning birinchi `broken` ta yuklanishi yarmida uziladi,
+    /// qolganlarida ikkinchi yarmi `pause` dan keyin keladi. Yuklashlar soni `served` da.
+    async fn fake_telegram(body: &'static [u8], broken: usize, pause: Duration) -> (Bot, Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let served = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&served);
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let count = Arc::clone(&count);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = conn.read(&mut buf).await.unwrap();
+                    let head = |len: usize| format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
+                    if !String::from_utf8_lossy(&buf[..n]).contains("/file/bot") {
+                        let json = r#"{"ok":true,"result":{"file_id":"f","file_unique_id":"u","file_size":8,"file_path":"v.mp4"}}"#;
+                        conn.write_all((head(json.len()) + json).as_bytes()).await.unwrap();
+                        return;
+                    }
+                    let (first, second) = body.split_at(body.len() / 2);
+                    conn.write_all(head(body.len()).as_bytes()).await.unwrap();
+                    conn.write_all(first).await.unwrap();
+                    if count.fetch_add(1, Ordering::SeqCst) >= broken {
+                        tokio::time::sleep(pause).await;
+                        conn.write_all(second).await.unwrap();
+                    }
+                });
+            }
+        });
+        (file_client("1:sir").unwrap().set_api_url(url.parse().unwrap()), served)
+    }
+
+    #[tokio::test]
+    async fn download_retries_from_start() {
+        let (bot, served) = fake_telegram(b"abcdefgh", 1, Duration::ZERO).await;
+        assert_eq!(download(&bot, &FileId("f".into())).await.unwrap(), b"abcdefgh");
+        assert_eq!(served.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn download_gives_up_without_leaking_token() {
+        let (bot, served) = fake_telegram(b"abcdefgh", usize::MAX, Duration::ZERO).await;
+        let err = format!("{:#}", download(&bot, &FileId("f".into())).await.unwrap_err());
+        assert_eq!(served.load(Ordering::SeqCst), DOWNLOAD_ATTEMPTS as usize);
+        assert!(err.contains("yuklab olinmadi") && !err.contains("sir"), "{err}");
+    }
+
+    /// teloxide'ning standart 17 s chegarasidan uzoq davom etadigan yuklash ham tugashi kerak
+    #[tokio::test]
+    #[ignore = "18 s davom etadi"]
+    async fn download_survives_slow_network() {
+        let (bot, served) = fake_telegram(b"abcdefgh", 0, Duration::from_secs(18)).await;
+        assert_eq!(download(&bot, &FileId("f".into())).await.unwrap(), b"abcdefgh");
+        assert_eq!(served.load(Ordering::SeqCst), 1);
     }
 
     #[test]

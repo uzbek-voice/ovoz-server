@@ -27,8 +27,8 @@ docker run -d --name ovoz -p 8080:8080 -p 50051:50051 --tmpfs /tmp nbkabdulaxado
 
 | Teg | Nima | Yuklanadi / diskda |
 |---|---|---|
-| `latest`, `0.1.1` | CPU va GPU (NVIDIA, CUDA 13) — `DEVICE` bilan tanlanadi | 3.6 GB / 9.7 GB |
-| `cpu`, `0.1.1-cpu` | Faqat CPU | 2.1 GB / 5.8 GB |
+| `latest`, `0.1.2` | CPU va GPU (NVIDIA, CUDA 13) — `DEVICE` bilan tanlanadi | 3.6 GB / 9.7 GB |
+| `cpu`, `0.1.2-cpu` | Faqat CPU | 2.1 GB / 5.8 GB |
 
 O'zingiz yig'moqchi bo'lsangiz (model Hugging Face'dan yuklanadi va ONNX'ga o'giriladi, build uchun ~10 GB RAM kerak):
 
